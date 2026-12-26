@@ -1,0 +1,16 @@
+# ビルド出力・配布パッケージ（GitHub Releasesで配布）
+bin/
+obj/
+dist/
+
+# Visual Studio / IDE / OS 一時ファイル
+.vs/
+*.user
+*.suo
+*.pdb
+Thumbs.db
+.DS_Store
+
+# Blender 自動バックアップファイル
+*.blend1
+*.blend2

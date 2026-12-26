@@ -1,0 +1,227 @@
+<Window x:Class="ClearFPS.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ClearFPS 設定"
+        Width="680"
+        Height="740"
+        MinWidth="600"
+        MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgDarkBrush}">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- ヘッダー -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,14">
+            <StackPanel DockPanel.Dock="Left">
+                <TextBlock Text="ClearFPS" FontSize="22" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"/>
+                <TextBlock Text="Read-only 外部オーバーレイ（アンチチート安全設計）" FontSize="12" Foreground="{StaticResource TextMutedBrush}"/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="ToggleOverlayButton" Content="オーバーレイ: 表示中" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,0" Click="ToggleOverlayButton_Click"/>
+                <Button x:Name="DragModeButton" Content="マウスで位置をドラッグ調整" Style="{StaticResource AccentButtonStyle}" Click="DragModeButton_Click"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- メインコンテンツ -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+            <StackPanel>
+                <!-- 1. ステータス & ターゲット検出 -->
+                <Border Background="{StaticResource CardBgBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="リアルタイムステータス・ゲーム検出" FontSize="14" FontWeight="Bold" Margin="0,0,0,10"/>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="検出GPU:" Foreground="{StaticResource TextMutedBrush}" Margin="0,2"/>
+                            <TextBlock Grid.Row="0" Grid.Column="1" x:Name="GpuStatusText" Text="検出中..." Margin="0,2"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="ターゲットゲーム:" Foreground="{StaticResource TextMutedBrush}" Margin="0,2"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" x:Name="TargetStatusText" Text="自動検出待機中" Margin="0,2"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="計測モード:" Foreground="{StaticResource TextMutedBrush}" Margin="0,2"/>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="MeasureModeText" Text="初期化中..." VerticalAlignment="Center"/>
+                                <Button x:Name="RestartAdminButton" Content="管理者として再起動（高精度DXGI計測）"
+                                        Style="{StaticResource ModernButtonStyle}"
+                                        FontSize="11" Padding="8,3" Margin="10,0,0,0"
+                                        Visibility="Collapsed" Click="RestartAdminButton_Click"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="手動ターゲット:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}"/>
+                            <ComboBox Grid.Column="1" x:Name="ProcessComboBox" Margin="0,0,8,0" SelectionChanged="ProcessComboBox_SelectionChanged"/>
+                            <Button Grid.Column="2" Content="一覧更新" Style="{StaticResource ModernButtonStyle}" Click="RefreshProcessesButton_Click"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 2. ホットキー & 表示項目 -->
+                <Border Background="{StaticResource CardBgBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="ホットキー・表示項目" FontSize="14" FontWeight="Bold" Margin="0,0,0,10"/>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="表示切替ホットキー:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}"/>
+                            <TextBox Grid.Column="1" x:Name="HotkeyTextBox"
+                                     IsReadOnly="True"
+                                     Background="#0E1420" Foreground="#00FF9C"
+                                     BorderBrush="#3A4C6E" Padding="8,6" FontWeight="Bold"
+                                     ToolTip="ここをクリックして希望のショートカットキーを押してください"
+                                     PreviewKeyDown="HotkeyTextBox_PreviewKeyDown"
+                                     GotFocus="HotkeyTextBox_GotFocus"
+                                     LostFocus="HotkeyTextBox_LostFocus"/>
+                            <TextBlock Grid.Column="2" x:Name="HotkeyStatusText" Text="登録済み" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{StaticResource TextMutedBrush}"/>
+                        </Grid>
+
+                        <WrapPanel Margin="0,2,0,6">
+                            <CheckBox x:Name="ShowFpsCheck" Content="フレームレート (FPS)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowGpuTempCheck" Content="GPU温度 (°C)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowLatencyCheck" Content="グラフィック遅延 (ms)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowNetSpeedCheck" Content="リアルタイム通信速度 (↓/↑)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowWifiLinkCheck" Content="Wi-Fiリンク速度 (Mbps)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowLabelsCheck" Content="項目名（FPS / GPU 等）を表示" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowGameNameCheck" Content="ターゲット名を表示" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                        </WrapPanel>
+
+                        <CheckBox x:Name="OnlyWhenGameCheck" Content="ゲーム検出中のみ表示（設定画面表示中はプレビューのため常に表示）"
+                                  Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. デザインカスタマイズ（リアルタイム反映） -->
+                <Border Background="{StaticResource CardBgBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="外観カスタマイズ（リアルタイム反映）" FontSize="14" FontWeight="Bold" Margin="0,0,0,10"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- フォント -->
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="フォント:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <ComboBox Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" x:Name="FontFamilyComboBox" Margin="0,4" SelectionChanged="SettingControl_Changed"/>
+
+                            <!-- フォントサイズ -->
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="サイズ:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <Slider Grid.Row="1" Grid.Column="1" x:Name="FontSizeSlider" Minimum="10" Maximum="36" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingControl_Changed"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" x:Name="FontSizeValueText" Text="16 px" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+
+                            <!-- レイアウト（縦並び / 横並び） -->
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="表示レイアウト:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6">
+                                <RadioButton x:Name="VerticalLayoutRadio"
+                                             GroupName="OverlayLayoutGroup"
+                                             Content="縦並び（コンパクト）"
+                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                             Margin="0,0,20,0"
+                                             VerticalContentAlignment="Center"
+                                             Checked="SettingControl_Changed"/>
+                                <RadioButton x:Name="HorizontalLayoutRadio"
+                                             GroupName="OverlayLayoutGroup"
+                                             Content="横並び（1行バー）"
+                                             Foreground="{StaticResource TextPrimaryBrush}"
+                                             VerticalContentAlignment="Center"
+                                             Checked="SettingControl_Changed"/>
+                            </StackPanel>
+
+                            <!-- 文字色 -->
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="数値の色:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,4">
+                                <Button Tag="#00FF9C" Background="#00FF9C" Width="24" Height="24" Margin="0,0,6,0" BorderThickness="0" Click="ColorPreset_Click" ToolTip="ネオングリーン"/>
+                                <Button Tag="#38BDF8" Background="#38BDF8" Width="24" Height="24" Margin="0,0,6,0" BorderThickness="0" Click="ColorPreset_Click" ToolTip="シアンブルー"/>
+                                <Button Tag="#FACC15" Background="#FACC15" Width="24" Height="24" Margin="0,0,6,0" BorderThickness="0" Click="ColorPreset_Click" ToolTip="イエロー"/>
+                                <Button Tag="#FB7185" Background="#FB7185" Width="24" Height="24" Margin="0,0,6,0" BorderThickness="0" Click="ColorPreset_Click" ToolTip="コーラルレッド"/>
+                                <Button Tag="#FFFFFF" Background="#FFFFFF" Width="24" Height="24" Margin="0,0,10,0" BorderThickness="0" Click="ColorPreset_Click" ToolTip="ホワイト"/>
+                                <TextBox x:Name="TextColorHexBox" Width="96" Background="#0E1420" Foreground="#F1F5F9" BorderBrush="#3A4C6E" Padding="6,3" TextChanged="TextColorHexBox_TextChanged"/>
+                            </StackPanel>
+
+                            <!-- 背景透過度 -->
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="背景の濃さ:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <Slider Grid.Row="4" Grid.Column="1" x:Name="BgOpacitySlider" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingControl_Changed"/>
+                            <TextBlock Grid.Row="4" Grid.Column="2" x:Name="BgOpacityValueText" Text="72%" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. 表示位置・微調整 -->
+                <Border Background="{StaticResource CardBgBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,6">
+                    <StackPanel>
+                        <TextBlock Text="表示位置・微調整（ゲーム画面を見ながらリアルタイム調整可能）" FontSize="14" FontWeight="Bold" Margin="0,0,0,10"/>
+
+                        <WrapPanel Margin="0,0,0,10">
+                            <Button Content="左上" Tag="TopLeft" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,6" Click="AnchorPreset_Click"/>
+                            <Button Content="上中央" Tag="TopCenter" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,6" Click="AnchorPreset_Click"/>
+                            <Button Content="右上" Tag="TopRight" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,6" Click="AnchorPreset_Click"/>
+                            <Button Content="左下" Tag="BottomLeft" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,6" Click="AnchorPreset_Click"/>
+                            <Button Content="右下" Tag="BottomRight" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,6" Click="AnchorPreset_Click"/>
+                        </WrapPanel>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="70"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="X オフセット:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <Slider Grid.Row="0" Grid.Column="1" x:Name="OffsetXSlider" Minimum="0" Maximum="1600" TickFrequency="2" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingControl_Changed"/>
+                            <TextBlock Grid.Row="0" Grid.Column="2" x:Name="OffsetXValueText" Text="16 px" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Y オフセット:" VerticalAlignment="Center" Foreground="{StaticResource TextMutedBrush}" Margin="0,6"/>
+                            <Slider Grid.Row="1" Grid.Column="1" x:Name="OffsetYSlider" Minimum="0" Maximum="1000" TickFrequency="2" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="SettingControl_Changed"/>
+                            <TextBlock Grid.Row="1" Grid.Column="2" x:Name="OffsetYValueText" Text="16 px" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- フッター -->
+        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+            <TextBlock x:Name="SettingsPathText" DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="トレイに最小化" Style="{StaticResource ModernButtonStyle}" Margin="0,0,8,0" Click="MinimizeToTrayButton_Click"/>
+                <Button Content="アプリを終了" Style="{StaticResource ModernButtonStyle}" Click="ExitAppButton_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>
