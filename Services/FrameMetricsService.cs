@@ -10,7 +10,7 @@ namespace ClearFPS.Services;
 /// <summary>
 /// Windows標準 ETW (Microsoft-Windows-DXGI + Microsoft-Windows-DxgKrnl) を用いた
 /// 完全読み取り専用のフレームレート・グラフィック遅延計測サービス
-/// DirectX 9 / 11 / 12 (MPO含む) / Vulkan / OpenGL 全般に対応し、アンチチートに安全
+/// カーネル刻印タイムスタンプ (TimeStampRelativeMSec) を使用し、ETWバッチ配送でも正確なFPSを算出する
 /// </summary>
 public sealed class FrameMetricsService : IDisposable
 {
@@ -31,16 +31,18 @@ public sealed class FrameMetricsService : IDisposable
     private sealed class ProcessFrameBuffer
     {
         public readonly object Sync = new();
-        public readonly Queue<double> PresentTimestampsMs = new();
-        public double LastTimestampMs;
-        public double LastPresentStartMs;
+        /// <summary>カーネル刻印タイムスタンプ (ms) のキュー</summary>
+        public readonly Queue<double> EventTimestampsMs = new();
+        public double LastEventTimeMs = double.NegativeInfinity;
+        public double LastPresentStartEventMs = double.NegativeInfinity;
+        public double LastDxgiEventMs = double.NegativeInfinity;
         public double SmoothedPresentDurationMs;
-        public double LastActivityMs;
-        public double LastDxgiActivityMs;
+        /// <summary>最後にイベントを受信した壁時計時刻 (ms)</summary>
+        public double LastReceivedWallMs;
     }
 
     private readonly ConcurrentDictionary<int, ProcessFrameBuffer> _buffers = new();
-    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Stopwatch _wallClock = Stopwatch.StartNew();
     private readonly double _qpcToMs;
 
     private TraceEventSession? _session;
@@ -69,10 +71,11 @@ public sealed class FrameMetricsService : IDisposable
 
             _session = new TraceEventSession(SessionName)
             {
-                StopOnDispose = true
+                StopOnDispose = true,
+                BufferSizeMB = 16
             };
 
-            // 1. DXGI の全 Present / MPO イベントを漏れなく購読（キーワード制限なし）
+            // 1. DXGI の全 Present / MPO イベントを漏れなく購読
             _session.EnableProvider(DxgiProviderGuid, TraceEventLevel.Informational, ulong.MaxValue);
 
             // 2. DxgKrnl の Base キーワードを購読（Vulkan / OpenGL / DX9 / Flip Model 対応）
@@ -124,6 +127,7 @@ public sealed class FrameMetricsService : IDisposable
 
         Guid provider = data.ProviderGuid;
         int eventId = (int)data.ID;
+        double eventTimeMs = data.TimeStampRelativeMSec;
 
         if (provider == DxgiProviderGuid)
         {
@@ -137,11 +141,11 @@ public sealed class FrameMetricsService : IDisposable
 
             if (isStart)
             {
-                RecordFrameStart(pid, FrameSource.Dxgi);
+                RecordFrameStart(pid, FrameSource.Dxgi, eventTimeMs);
             }
             else if (isStop)
             {
-                RecordFrameStop(pid, FrameSource.Dxgi);
+                RecordFrameStop(pid, FrameSource.Dxgi, eventTimeMs);
             }
         }
         else if (provider == DxgKrnlProviderGuid)
@@ -156,67 +160,66 @@ public sealed class FrameMetricsService : IDisposable
 
             if (isStart)
             {
-                RecordFrameStart(pid, FrameSource.DxgKrnl);
+                RecordFrameStart(pid, FrameSource.DxgKrnl, eventTimeMs);
             }
             else if (isStop)
             {
-                RecordFrameStop(pid, FrameSource.DxgKrnl);
+                RecordFrameStop(pid, FrameSource.DxgKrnl, eventTimeMs);
             }
         }
     }
 
-    private void RecordFrameStart(int pid, FrameSource source)
+    private void RecordFrameStart(int pid, FrameSource source, double eventTimeMs)
     {
-        double nowMs = _clock.Elapsed.TotalMilliseconds;
+        double wallMs = _wallClock.Elapsed.TotalMilliseconds;
         var buffer = _buffers.GetOrAdd(pid, _ => new ProcessFrameBuffer());
 
         lock (buffer.Sync)
         {
             if (source == FrameSource.Dxgi)
             {
-                buffer.LastDxgiActivityMs = nowMs;
+                buffer.LastDxgiEventMs = eventTimeMs;
             }
-            else if ((nowMs - buffer.LastDxgiActivityMs) < 1000.0)
+            else if ((eventTimeMs - buffer.LastDxgiEventMs) < 1000.0)
             {
                 // DXGI で計測できているプロセスは DxgKrnl 側の二重カウントを防止
                 return;
             }
 
-            // 0.4ms 未満の重複イベントを除外（最大 2500 FPS 相当で異常スパイク防止）
-            if ((nowMs - buffer.LastTimestampMs) < 0.4)
+            // 時刻逆転や 0.4ms 未満の重複イベントをカーネル時刻基準で除外
+            if (eventTimeMs <= buffer.LastEventTimeMs + 0.4)
             {
                 return;
             }
 
-            buffer.LastTimestampMs = nowMs;
-            buffer.LastActivityMs = nowMs;
-            buffer.LastPresentStartMs = nowMs;
-            buffer.PresentTimestampsMs.Enqueue(nowMs);
+            buffer.LastEventTimeMs = eventTimeMs;
+            buffer.LastPresentStartEventMs = eventTimeMs;
+            buffer.LastReceivedWallMs = wallMs;
+            buffer.EventTimestampsMs.Enqueue(eventTimeMs);
 
-            // 直近1.5秒より古いフレームを破棄
-            double cutoff = nowMs - 1500.0;
-            while (buffer.PresentTimestampsMs.Count > 0 && buffer.PresentTimestampsMs.Peek() < cutoff)
+            // 最新カーネル時刻から直近 1500ms より古いフレームを破棄
+            double cutoff = eventTimeMs - 1500.0;
+            while (buffer.EventTimestampsMs.Count > 0 && buffer.EventTimestampsMs.Peek() < cutoff)
             {
-                buffer.PresentTimestampsMs.Dequeue();
+                buffer.EventTimestampsMs.Dequeue();
             }
         }
     }
 
-    private void RecordFrameStop(int pid, FrameSource source)
+    private void RecordFrameStop(int pid, FrameSource source, double eventTimeMs)
     {
         if (!_buffers.TryGetValue(pid, out var buffer)) return;
 
-        double nowMs = _clock.Elapsed.TotalMilliseconds;
         lock (buffer.Sync)
         {
-            if (source == FrameSource.DxgKrnl && (nowMs - buffer.LastDxgiActivityMs) < 1000.0)
+            if (source == FrameSource.DxgKrnl && (eventTimeMs - buffer.LastDxgiEventMs) < 1000.0)
             {
                 return;
             }
 
-            if (buffer.LastPresentStartMs > 0)
+            if (!double.IsNegativeInfinity(buffer.LastPresentStartEventMs))
             {
-                double duration = nowMs - buffer.LastPresentStartMs;
+                double duration = eventTimeMs - buffer.LastPresentStartEventMs;
                 if (duration >= 0.0 && duration < 500.0)
                 {
                     buffer.SmoothedPresentDurationMs = buffer.SmoothedPresentDurationMs == 0
@@ -247,7 +250,6 @@ public sealed class FrameMetricsService : IDisposable
                 return (fps, latencyMs, true);
             }
 
-            // ETW 有効時はデスクトップ固定値と混同しないようデータ待機状態 (--) を返す
             return (0.0, 0.0, false);
         }
 
@@ -262,26 +264,39 @@ public sealed class FrameMetricsService : IDisposable
 
         if (!_buffers.TryGetValue(pid, out var buffer)) return false;
 
-        double nowMs = _clock.Elapsed.TotalMilliseconds;
+        double wallMs = _wallClock.Elapsed.TotalMilliseconds;
         lock (buffer.Sync)
         {
-            double cutoff = nowMs - 1000.0;
-            while (buffer.PresentTimestampsMs.Count > 0 && buffer.PresentTimestampsMs.Peek() < cutoff)
+            // ETW のバッチ配送間隔（約1秒）を考慮し、直近 3 秒以内に受信があれば有効
+            if ((wallMs - buffer.LastReceivedWallMs) > 3000.0)
             {
-                buffer.PresentTimestampsMs.Dequeue();
+                return false;
             }
 
-            int count = buffer.PresentTimestampsMs.Count;
-            if (count >= 2 && (nowMs - buffer.LastActivityMs) < 2000.0)
-            {
-                double oldest = buffer.PresentTimestampsMs.Peek();
-                double spanMs = Math.Max(nowMs - oldest, 100.0);
-                double rawFps = (count - 1) * 1000.0 / spanMs;
-                double frameTimeMs = rawFps > 0.1 ? (1000.0 / rawFps) : 0.0;
+            double newest = buffer.LastEventTimeMs;
+            if (double.IsNegativeInfinity(newest)) return false;
 
-                fps = Math.Round(rawFps, 1);
-                graphicLatencyMs = Math.Round(frameTimeMs + buffer.SmoothedPresentDurationMs, 2);
-                return true;
+            // 最新フレームから直近 1000ms のウィンドウで正確に FPS を算出
+            double cutoff = newest - 1000.0;
+            while (buffer.EventTimestampsMs.Count > 0 && buffer.EventTimestampsMs.Peek() < cutoff)
+            {
+                buffer.EventTimestampsMs.Dequeue();
+            }
+
+            int count = buffer.EventTimestampsMs.Count;
+            if (count >= 2)
+            {
+                double oldest = buffer.EventTimestampsMs.Peek();
+                double spanMs = newest - oldest;
+                if (spanMs >= 10.0)
+                {
+                    double rawFps = (count - 1) * 1000.0 / spanMs;
+                    double frameTimeMs = rawFps > 0.1 ? (1000.0 / rawFps) : 0.0;
+
+                    fps = Math.Round(rawFps, 1);
+                    graphicLatencyMs = Math.Round(frameTimeMs + buffer.SmoothedPresentDurationMs, 2);
+                    return true;
+                }
             }
         }
 
@@ -289,7 +304,7 @@ public sealed class FrameMetricsService : IDisposable
     }
 
     /// <summary>
-    /// 直近2秒以内にフレームを出力しているか判定（スタンドアローン/ランチャーゲームの自動識別用）
+    /// 直近3秒以内にフレームを出力しているか判定（スタンドアローン/ランチャーゲームの自動識別用）
     /// </summary>
     public bool IsProcessPresenting(int pid)
     {
@@ -297,10 +312,10 @@ public sealed class FrameMetricsService : IDisposable
 
         if (_buffers.TryGetValue(pid, out var buffer))
         {
-            double nowMs = _clock.Elapsed.TotalMilliseconds;
+            double wallMs = _wallClock.Elapsed.TotalMilliseconds;
             lock (buffer.Sync)
             {
-                return (nowMs - buffer.LastActivityMs) < 2000.0 && buffer.PresentTimestampsMs.Count >= 2;
+                return (wallMs - buffer.LastReceivedWallMs) < 3000.0 && buffer.EventTimestampsMs.Count >= 2;
             }
         }
 
@@ -308,13 +323,13 @@ public sealed class FrameMetricsService : IDisposable
     }
 
     /// <summary>
-    /// 現在最も活発にフレームを描画しているプロセスIDを返す
+    /// 現在最も活発にフレームを描画しているプロセスIDを返す（システムプロセス除外）
     /// </summary>
     public int? GetMostActivePresentProcessId(int excludePid)
     {
         if (!IsEtwActive) return null;
 
-        double nowMs = _clock.Elapsed.TotalMilliseconds;
+        double wallMs = _wallClock.Elapsed.TotalMilliseconds;
         int? bestPid = null;
         int bestCount = 3;
 
@@ -322,20 +337,37 @@ public sealed class FrameMetricsService : IDisposable
         {
             if (kvp.Key == excludePid) continue;
 
+            int count;
             lock (kvp.Value.Sync)
             {
-                if (nowMs - kvp.Value.LastActivityMs > 2500.0) continue;
+                if ((wallMs - kvp.Value.LastReceivedWallMs) > 3000.0) continue;
+                count = kvp.Value.EventTimestampsMs.Count;
+            }
 
-                int count = kvp.Value.PresentTimestampsMs.Count;
-                if (count > bestCount)
-                {
-                    bestCount = count;
-                    bestPid = kvp.Key;
-                }
+            if (count > bestCount && !IsSystemCompositorProcess(kvp.Key))
+            {
+                bestCount = count;
+                bestPid = kvp.Key;
             }
         }
 
         return bestPid;
+    }
+
+    private static bool IsSystemCompositorProcess(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            string name = proc.ProcessName;
+            return name.Equals("dwm", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("explorer", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("csrss", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     private (double Fps, double LatencyMs, bool HasData) GetDwmFallbackMetrics()

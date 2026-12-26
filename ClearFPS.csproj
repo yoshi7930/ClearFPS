@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>ClearFPS</AssemblyName>
     <RootNamespace>ClearFPS</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Authors>ClearFPS</Authors>
     <Description>ゲーム最前面にFPS・GPU温度・グラフィック遅延を安全に表示する軽量オーバーレイ</Description>
   </PropertyGroup>
