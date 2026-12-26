@@ -110,6 +110,8 @@
 
                         <CheckBox x:Name="OnlyWhenGameCheck" Content="ゲーム検出中のみ表示（設定画面表示中はプレビューのため常に表示）"
                                   Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                        <CheckBox x:Name="ExcludeFromCaptureCheck" Content="画面録画・スクリーンショットに映さない（キャプチャ自動除外）"
+                                  Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
                     </StackPanel>
                 </Border>
 

@@ -62,6 +62,9 @@ public sealed class AppSettings
     /// <summary>trueの場合、ゲーム実行中のみ表示（設定画面表示中・配置モード中は常時表示）</summary>
     public bool ShowOnlyWhenGameFocused { get; set; } = false;
 
+    /// <summary>trueの場合、画面録画・スクリーンショットからオーバーレイを自動除外する</summary>
+    public bool ExcludeFromCapture { get; set; } = true;
+
     /// <summary>手動指定プロセス名（空文字の場合は自動検出）</summary>
     public string ManualTargetProcessName { get; set; } = string.Empty;
 

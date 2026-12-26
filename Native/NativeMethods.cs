@@ -36,6 +36,10 @@ public static class NativeMethods
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     public const int MDT_EFFECTIVE_DPI = 0;
 
+    // --- 画面キャプチャ除外 (Windows 10 2004+ / Windows 11) ---
+    public const uint WDA_NONE = 0x00000000;
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
     // --- DWM 統計 ---
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
@@ -171,4 +175,7 @@ public static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 }

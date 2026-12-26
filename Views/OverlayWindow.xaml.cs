@@ -20,6 +20,7 @@ public partial class OverlayWindow : Window
 {
     private IntPtr _hwnd;
     private bool _isDragMode;
+    private bool _excludeFromCapture = true;
     private NativeMethods.RECT _currentMonitorBounds = new() { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
     private double _currentScaleX = 1.0;
     private double _currentScaleY = 1.0;
@@ -39,6 +40,21 @@ public partial class OverlayWindow : Window
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         ApplyWindowStyles(dragMode: false);
+        ApplyDisplayAffinity(_excludeFromCapture);
+    }
+
+    /// <summary>
+    /// 録画・スクリーンショットからの除外 (WDA_EXCLUDEFROMCAPTURE) を適用する
+    /// </summary>
+    public void ApplyDisplayAffinity(bool excludeFromCapture)
+    {
+        _excludeFromCapture = excludeFromCapture;
+        if (_hwnd == IntPtr.Zero) return;
+
+        uint affinity = excludeFromCapture
+            ? NativeMethods.WDA_EXCLUDEFROMCAPTURE
+            : NativeMethods.WDA_NONE;
+        NativeMethods.SetWindowDisplayAffinity(_hwnd, affinity);
     }
 
     /// <summary>クリックスルー／ドラッグ配置モードを切り替え</summary>
@@ -143,6 +159,9 @@ public partial class OverlayWindow : Window
         NetSpeedRow.Visibility = settings.ShowNetworkSpeed ? Visibility.Visible : Visibility.Collapsed;
         WifiLinkRow.Visibility = settings.ShowWifiLinkSpeed ? Visibility.Visible : Visibility.Collapsed;
         GameNameText.Visibility = settings.ShowGameName ? Visibility.Visible : Visibility.Collapsed;
+
+        // 録画・スクリーンショット除外設定をリアルタイム適用
+        ApplyDisplayAffinity(settings.ExcludeFromCapture);
 
         // レイアウト再計算後に位置を更新
         UpdateLayout();

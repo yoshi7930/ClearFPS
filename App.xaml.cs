@@ -250,7 +250,7 @@ public partial class App : Application
 
         // 2. GPU温度・フレーム計測値・ネットワーク速度を取得
         var (gpuTemp, gpuName) = _hardwareMonitor.Update();
-        var (fps, latencyMs, hasFrameData) = _frameMetrics.GetMetricsForProcess(targetPid);
+        var (fps, latencyMs, hasFrameData) = _frameMetrics.GetMetricsForProcess(targetPid, Environment.ProcessId);
         var (downBps, upBps, hasNetSpeed, wifiLinkMbps, _) = _networkMonitor is not null
             ? _networkMonitor.Update()
             : (0.0, 0.0, false, (double?)null, string.Empty);

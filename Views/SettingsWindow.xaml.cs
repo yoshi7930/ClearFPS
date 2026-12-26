@@ -94,6 +94,7 @@ public partial class SettingsWindow : Window
         ShowLabelsCheck.IsChecked = _settings.ShowLabels;
         ShowGameNameCheck.IsChecked = _settings.ShowGameName;
         OnlyWhenGameCheck.IsChecked = _settings.ShowOnlyWhenGameFocused;
+        ExcludeFromCaptureCheck.IsChecked = _settings.ExcludeFromCapture;
 
         FontFamilyComboBox.SelectedItem = _settings.FontFamily;
         if (FontFamilyComboBox.SelectedItem is null && FontFamilyComboBox.Items.Count > 0)
@@ -172,6 +173,7 @@ public partial class SettingsWindow : Window
         _settings.ShowLabels = ShowLabelsCheck.IsChecked == true;
         _settings.ShowGameName = ShowGameNameCheck.IsChecked == true;
         _settings.ShowOnlyWhenGameFocused = OnlyWhenGameCheck.IsChecked == true;
+        _settings.ExcludeFromCapture = ExcludeFromCaptureCheck.IsChecked == true;
 
         if (FontFamilyComboBox.SelectedItem is string font)
         {
