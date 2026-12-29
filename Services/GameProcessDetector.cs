@@ -11,6 +11,8 @@ namespace ClearFPS.Services;
 public sealed class TargetGameInfo
 {
     public int ProcessId { get; init; }
+    /// <summary>同名マルチプロセス（Electron/Chromium/子プロセス描画ゲーム等）の関連PID一覧</summary>
+    public IReadOnlyList<int> RelatedProcessIds { get; init; } = [];
     public string ProcessName { get; init; } = string.Empty;
     public string WindowTitle { get; init; } = string.Empty;
     public IntPtr WindowHandle { get; init; }
@@ -185,11 +187,18 @@ public sealed class GameProcessDetector
         {
             var procs = Process.GetProcessesByName(normalized);
             IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+            var allPids = new List<int>(procs.Length);
+            int mainPid = 0;
+            string mainName = normalized;
+            IntPtr mainHwnd = IntPtr.Zero;
 
             foreach (var proc in procs)
             {
                 using (proc)
                 {
+                    allPids.Add(proc.Id);
+                    if (mainHwnd != IntPtr.Zero) continue;
+
                     IntPtr hwnd = proc.MainWindowHandle;
                     if (hwnd == IntPtr.Zero)
                     {
@@ -198,9 +207,16 @@ public sealed class GameProcessDetector
 
                     if (hwnd != IntPtr.Zero && NativeMethods.IsWindowVisible(hwnd))
                     {
-                        return BuildTargetInfo(proc.Id, proc.ProcessName, hwnd, hwnd == fgHwnd);
+                        mainPid = proc.Id;
+                        mainName = proc.ProcessName;
+                        mainHwnd = hwnd;
                     }
                 }
+            }
+
+            if (mainHwnd != IntPtr.Zero)
+            {
+                return BuildTargetInfo(mainPid, mainName, mainHwnd, mainHwnd == fgHwnd, allPids);
             }
         }
         catch
@@ -258,12 +274,18 @@ public sealed class GameProcessDetector
         return widthRatio >= 0.90 && heightRatio >= 0.85;
     }
 
-    private static TargetGameInfo BuildTargetInfo(int pid, string procName, IntPtr hWnd, bool isForeground)
+    private static TargetGameInfo BuildTargetInfo(
+        int pid,
+        string procName,
+        IntPtr hWnd,
+        bool isForeground,
+        IReadOnlyList<int>? relatedPids = null)
     {
         var (bounds, scaleX, scaleY) = GetMonitorBoundsAndDpi(hWnd);
         return new TargetGameInfo
         {
             ProcessId = pid,
+            RelatedProcessIds = relatedPids ?? [pid],
             ProcessName = procName,
             WindowTitle = GetWindowTitle(hWnd),
             WindowHandle = hWnd,
@@ -280,6 +302,7 @@ public sealed class GameProcessDetector
         return new TargetGameInfo
         {
             ProcessId = previous.ProcessId,
+            RelatedProcessIds = previous.RelatedProcessIds,
             ProcessName = previous.ProcessName,
             WindowTitle = previous.WindowTitle,
             WindowHandle = previous.WindowHandle,

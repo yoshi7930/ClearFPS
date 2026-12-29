@@ -42,12 +42,18 @@ public sealed class FrameMetricsService : IDisposable
     }
 
     private readonly ConcurrentDictionary<int, ProcessFrameBuffer> _buffers = new();
+    private readonly ConcurrentDictionary<int, bool> _systemCompositorCache = new();
     private readonly Stopwatch _wallClock = Stopwatch.StartNew();
     private readonly double _qpcToMs;
 
     private TraceEventSession? _session;
     private Thread? _etwThread;
+    private System.Threading.Timer? _flushTimer;
     private volatile bool _disposed;
+
+    // 監視対象のイベントIDをカーネル側で事前フィルタリングし、ETW配送遅延とCPU負荷を最小化
+    private static readonly int[] DxgiPresentEventIds = [42, 43, 55, 56];
+    private static readonly int[] DxgKrnlPresentEventIds = [166, 168, 184, 185, 215];
 
     public bool IsEtwActive { get; private set; }
     public string ModeDescription { get; private set; } = "初期化中";
@@ -72,16 +78,17 @@ public sealed class FrameMetricsService : IDisposable
             _session = new TraceEventSession(SessionName)
             {
                 StopOnDispose = true,
-                BufferSizeMB = 16
+                BufferSizeMB = 1
             };
 
-            // 1. DXGI の全 Present / MPO イベントを漏れなく購読
-            _session.EnableProvider(DxgiProviderGuid, TraceEventLevel.Informational, ulong.MaxValue);
+            // 1. DXGI の Present / MPO イベントのみをカーネル側でフィルタ購読
+            EnableProviderWithFilter(_session, DxgiProviderGuid, ulong.MaxValue, DxgiPresentEventIds);
 
-            // 2. DxgKrnl の Base キーワードを購読（Vulkan / OpenGL / DX9 / Flip Model 対応）
-            _session.EnableProvider(DxgKrnlProviderGuid, TraceEventLevel.Informational, DxgKrnlBaseKeyword);
+            // 2. DxgKrnl の Present / Blit イベントのみをカーネル側でフィルタ購読（Vulkan / OpenGL / DX9 / Flip Model 対応）
+            EnableProviderWithFilter(_session, DxgKrnlProviderGuid, DxgKrnlBaseKeyword, DxgKrnlPresentEventIds);
 
-            _session.Source.Dynamic.All += OnTraceEvent;
+            // Dynamic パーサーを使わず AllEvents で生ヘッダのみを参照し、TDH マニフェスト解決遅延を完全に排除
+            _session.Source.AllEvents += OnTraceEvent;
 
             _etwThread = new Thread(() =>
             {
@@ -97,10 +104,25 @@ public sealed class FrameMetricsService : IDisposable
             {
                 Name = "ClearFPS-ETW-Listener",
                 IsBackground = true,
-                Priority = ThreadPriority.BelowNormal
+                Priority = ThreadPriority.AboveNormal
             };
 
             _etwThread.Start();
+
+            // ETW のデフォルト 1 秒バッチ配送待ちを短縮するため、初回50ms後・以降150msごとにフラッシュ
+            _flushTimer = new System.Threading.Timer(_ =>
+            {
+                if (_disposed) return;
+                try
+                {
+                    _session?.Flush();
+                }
+                catch
+                {
+                    // 終了処理中の競合は無視
+                }
+            }, null, 50, 150);
+
             IsEtwActive = true;
             ModeDescription = "DXGI + DxgKrnl ETW 高精度計測";
         }
@@ -118,6 +140,23 @@ public sealed class FrameMetricsService : IDisposable
         }
     }
 
+    private static void EnableProviderWithFilter(TraceEventSession session, Guid providerGuid, ulong matchAnyKeywords, int[] eventIds)
+    {
+        try
+        {
+            var options = new TraceEventProviderOptions
+            {
+                EventIDsToEnable = eventIds
+            };
+            session.EnableProvider(providerGuid, TraceEventLevel.Informational, matchAnyKeywords, options);
+        }
+        catch
+        {
+            // EventIDフィルタ非対応環境では通常購読にフォールバック
+            session.EnableProvider(providerGuid, TraceEventLevel.Informational, matchAnyKeywords);
+        }
+    }
+
     private void OnTraceEvent(TraceEvent data)
     {
         if (_disposed) return;
@@ -127,44 +166,29 @@ public sealed class FrameMetricsService : IDisposable
 
         Guid provider = data.ProviderGuid;
         int eventId = (int)data.ID;
-        double eventTimeMs = data.TimeStampRelativeMSec;
 
         if (provider == DxgiProviderGuid)
         {
-            // DXGI PresentStart (42), PresentMultiplaneOverlayStart (55) など
-            bool isStart = eventId is 42 or 55 ||
-                           (data.EventName.Contains("Present", StringComparison.OrdinalIgnoreCase) &&
-                            data.EventName.EndsWith("Start", StringComparison.OrdinalIgnoreCase));
-            bool isStop = eventId is 43 or 56 ||
-                          (data.EventName.Contains("Present", StringComparison.OrdinalIgnoreCase) &&
-                           data.EventName.EndsWith("Stop", StringComparison.OrdinalIgnoreCase));
-
-            if (isStart)
+            // DXGI PresentStart (42), PresentMultiplaneOverlayStart (55) / Stop (43, 56)
+            if (eventId is 42 or 55)
             {
-                RecordFrameStart(pid, FrameSource.Dxgi, eventTimeMs);
+                RecordFrameStart(pid, FrameSource.Dxgi, data.TimeStampRelativeMSec);
             }
-            else if (isStop)
+            else if (eventId is 43 or 56)
             {
-                RecordFrameStop(pid, FrameSource.Dxgi, eventTimeMs);
+                RecordFrameStop(pid, FrameSource.Dxgi, data.TimeStampRelativeMSec);
             }
         }
         else if (provider == DxgKrnlProviderGuid)
         {
-            // DxgKrnl Present (184: Start, 185: Stop, 166: Blit等)
-            bool isStart = eventId is 184 or 166 ||
-                           (data.EventName.Contains("Present", StringComparison.OrdinalIgnoreCase) &&
-                            data.EventName.EndsWith("Start", StringComparison.OrdinalIgnoreCase));
-            bool isStop = eventId == 185 ||
-                          (data.EventName.Contains("Present", StringComparison.OrdinalIgnoreCase) &&
-                           data.EventName.EndsWith("Stop", StringComparison.OrdinalIgnoreCase));
-
-            if (isStart)
+            // DxgKrnl Present (184: Start, 185: Stop, 166: Blit, 168: Flip, 215: PresentHistoryDetailed)
+            if (eventId is 184 or 166 or 168 or 215)
             {
-                RecordFrameStart(pid, FrameSource.DxgKrnl, eventTimeMs);
+                RecordFrameStart(pid, FrameSource.DxgKrnl, data.TimeStampRelativeMSec);
             }
-            else if (isStop)
+            else if (eventId == 185)
             {
-                RecordFrameStop(pid, FrameSource.DxgKrnl, eventTimeMs);
+                RecordFrameStop(pid, FrameSource.DxgKrnl, data.TimeStampRelativeMSec);
             }
         }
     }
@@ -233,7 +257,10 @@ public sealed class FrameMetricsService : IDisposable
     /// <summary>
     /// 指定プロセスの現在FPSおよびグラフィック遅延（フレーム時間＋Present遅延）を取得
     /// </summary>
-    public (double Fps, double LatencyMs, bool HasData) GetMetricsForProcess(int targetPid, int selfPid = 0)
+    public (double Fps, double LatencyMs, bool HasData) GetMetricsForProcess(
+        int targetPid,
+        int selfPid = 0,
+        IReadOnlyList<int>? relatedPids = null)
     {
         if (IsEtwActive)
         {
@@ -243,7 +270,20 @@ public sealed class FrameMetricsService : IDisposable
                 return (fps, latencyMs, true);
             }
 
-            // 2. マルチプロセス型ゲーム等で子プロセスが描画している場合、最も活発な描画 PID にフォールバック
+            // 2. 同名マルチプロセス（Electron/Chromium/子プロセス描画ゲーム等）の関連 PID を優先確認
+            if (relatedPids is { Count: > 1 })
+            {
+                foreach (int pid in relatedPids)
+                {
+                    if (pid == targetPid || pid == selfPid) continue;
+                    if (TryComputeMetrics(pid, out fps, out latencyMs))
+                    {
+                        return (fps, latencyMs, true);
+                    }
+                }
+            }
+
+            // 3. その他の子プロセスが描画している場合、最も活発な描画 PID にフォールバック
             int? activePid = GetMostActivePresentProcessId(selfPid);
             if (activePid.HasValue && TryComputeMetrics(activePid.Value, out fps, out latencyMs))
             {
@@ -267,7 +307,7 @@ public sealed class FrameMetricsService : IDisposable
         double wallMs = _wallClock.Elapsed.TotalMilliseconds;
         lock (buffer.Sync)
         {
-            // ETW のバッチ配送間隔（約1秒）を考慮し、直近 3 秒以内に受信があれば有効
+            // 直近 3 秒以内に受信があれば有効
             if ((wallMs - buffer.LastReceivedWallMs) > 3000.0)
             {
                 return false;
@@ -276,8 +316,8 @@ public sealed class FrameMetricsService : IDisposable
             double newest = buffer.LastEventTimeMs;
             if (double.IsNegativeInfinity(newest)) return false;
 
-            // 最新フレームから直近 1000ms のウィンドウで正確に FPS を算出
-            double cutoff = newest - 1000.0;
+            // 最新フレームから直近 500ms のウィンドウで素早く・正確に FPS を算出
+            double cutoff = newest - 500.0;
             while (buffer.EventTimestampsMs.Count > 0 && buffer.EventTimestampsMs.Peek() < cutoff)
             {
                 buffer.EventTimestampsMs.Dequeue();
@@ -288,7 +328,7 @@ public sealed class FrameMetricsService : IDisposable
             {
                 double oldest = buffer.EventTimestampsMs.Peek();
                 double spanMs = newest - oldest;
-                if (spanMs >= 10.0)
+                if (spanMs >= 8.0)
                 {
                     double rawFps = (count - 1) * 1000.0 / spanMs;
                     double frameTimeMs = rawFps > 0.1 ? (1000.0 / rawFps) : 0.0;
@@ -331,7 +371,7 @@ public sealed class FrameMetricsService : IDisposable
 
         double wallMs = _wallClock.Elapsed.TotalMilliseconds;
         int? bestPid = null;
-        int bestCount = 3;
+        int bestCount = 1;
 
         foreach (var kvp in _buffers)
         {
@@ -354,20 +394,23 @@ public sealed class FrameMetricsService : IDisposable
         return bestPid;
     }
 
-    private static bool IsSystemCompositorProcess(int pid)
+    private bool IsSystemCompositorProcess(int pid)
     {
-        try
+        return _systemCompositorCache.GetOrAdd(pid, static id =>
         {
-            using var proc = Process.GetProcessById(pid);
-            string name = proc.ProcessName;
-            return name.Equals("dwm", StringComparison.OrdinalIgnoreCase) ||
-                   name.Equals("explorer", StringComparison.OrdinalIgnoreCase) ||
-                   name.Equals("csrss", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return true;
-        }
+            try
+            {
+                using var proc = Process.GetProcessById(id);
+                string name = proc.ProcessName;
+                return name.Equals("dwm", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("explorer", StringComparison.OrdinalIgnoreCase) ||
+                       name.Equals("csrss", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return true;
+            }
+        });
     }
 
     private (double Fps, double LatencyMs, bool HasData) GetDwmFallbackMetrics()
@@ -405,6 +448,19 @@ public sealed class FrameMetricsService : IDisposable
     {
         try
         {
+            _flushTimer?.Dispose();
+        }
+        catch
+        {
+            // 無視
+        }
+        finally
+        {
+            _flushTimer = null;
+        }
+
+        try
+        {
             _session?.Stop(true);
         }
         catch
@@ -432,5 +488,6 @@ public sealed class FrameMetricsService : IDisposable
         _disposed = true;
         CleanupSession();
         _buffers.Clear();
+        _systemCompositorCache.Clear();
     }
 }

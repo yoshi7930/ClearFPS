@@ -91,6 +91,7 @@ public partial class SettingsWindow : Window
         ShowLatencyCheck.IsChecked = _settings.ShowLatency;
         ShowNetSpeedCheck.IsChecked = _settings.ShowNetworkSpeed;
         ShowWifiLinkCheck.IsChecked = _settings.ShowWifiLinkSpeed;
+        ShowCurrentTimeCheck.IsChecked = _settings.ShowCurrentTime;
         ShowLabelsCheck.IsChecked = _settings.ShowLabels;
         ShowGameNameCheck.IsChecked = _settings.ShowGameName;
         OnlyWhenGameCheck.IsChecked = _settings.ShowOnlyWhenGameFocused;
@@ -170,6 +171,7 @@ public partial class SettingsWindow : Window
         _settings.ShowLatency = ShowLatencyCheck.IsChecked == true;
         _settings.ShowNetworkSpeed = ShowNetSpeedCheck.IsChecked == true;
         _settings.ShowWifiLinkSpeed = ShowWifiLinkCheck.IsChecked == true;
+        _settings.ShowCurrentTime = ShowCurrentTimeCheck.IsChecked == true;
         _settings.ShowLabels = ShowLabelsCheck.IsChecked == true;
         _settings.ShowGameName = ShowGameNameCheck.IsChecked == true;
         _settings.ShowOnlyWhenGameFocused = OnlyWhenGameCheck.IsChecked == true;

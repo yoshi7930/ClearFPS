@@ -40,6 +40,7 @@ public sealed class AppSettings
     public bool ShowLatency { get; set; } = true;
     public bool ShowNetworkSpeed { get; set; } = true;
     public bool ShowWifiLinkSpeed { get; set; } = true;
+    public bool ShowCurrentTime { get; set; } = true;
     public bool ShowLabels { get; set; } = true;
     public bool ShowGameName { get; set; } = false;
     public bool OverlayVisibleOnStartup { get; set; } = true;
@@ -69,7 +70,7 @@ public sealed class AppSettings
     public string ManualTargetProcessName { get; set; } = string.Empty;
 
     /// <summary>更新間隔（ミリ秒）</summary>
-    public int UpdateIntervalMs { get; set; } = 500;
+    public int UpdateIntervalMs { get; set; } = 200;
 
     /// <summary>設定のディープコピーを作成</summary>
     public AppSettings Clone() => (AppSettings)MemberwiseClone();

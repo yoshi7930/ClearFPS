@@ -67,6 +67,12 @@
                     <TextBlock x:Name="WifiLinkLabel" Text="WiFi " Foreground="#B8C4D4" FontFamily="Consolas" FontSize="16" FontWeight="SemiBold"/>
                     <TextBlock x:Name="WifiLinkValue" Text="-- Mbps" Foreground="#00FF9C" FontFamily="Consolas" FontSize="16" FontWeight="Bold"/>
                 </StackPanel>
+
+                <!-- 現在時刻（秒なし） -->
+                <StackPanel x:Name="TimeRow" Orientation="Horizontal" Margin="0,1,0,1">
+                    <TextBlock x:Name="TimeLabel" Text="TIME " Foreground="#B8C4D4" FontFamily="Consolas" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="TimeValue" Text="--:--" Foreground="#00FF9C" FontFamily="Consolas" FontSize="16" FontWeight="Bold"/>
+                </StackPanel>
             </StackPanel>
         </StackPanel>
     </Border>

@@ -21,7 +21,7 @@ public partial class App : Application
     private SettingsService? _settingsService;
     private AppSettings _settings = new();
     private HotkeyService? _hotkeyService;
-    private HardwareMonitorService? _hardwareMonitor;
+    private volatile HardwareMonitorService? _hardwareMonitor;
     private FrameMetricsService? _frameMetrics;
     private NetworkMonitorService? _networkMonitor;
     private GameProcessDetector? _processDetector;
@@ -31,9 +31,20 @@ public partial class App : Application
     private Forms.NotifyIcon? _trayIcon;
     private Icon? _generatedTrayIcon;
     private DispatcherTimer? _updateTimer;
+    private System.Threading.Timer? _auxSensorTimer;
+
+    // バックグラウンドで非同期更新される補助センサー（GPU・ネットワーク）のキャッシュ
+    private readonly object _auxSync = new();
+    private float? _cachedGpuTemp;
+    private string _cachedGpuName = "検出中...";
+    private double _cachedDownBps;
+    private double _cachedUpBps;
+    private bool _cachedHasNetSpeed;
+    private double? _cachedWifiLinkMbps;
 
     private bool _userOverlayVisible = true;
     private bool _isDragMode;
+    private volatile bool _isSettingsOpen;
     private bool _isExiting;
     private bool _isInitialized;
     private bool _isSplashFinished;
@@ -60,36 +71,39 @@ public partial class App : Application
         splashWindow.SplashFinished += OnSplashFinished;
         splashWindow.Show();
 
-        // 2. スプラッシュの初回描画後にバックグラウンドで重い初期化を開始
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            _ = InitializeApplicationAsync();
-        });
+        // 2. スプラッシュ表示と並行して即座にバックグラウンド初期化を開始
+        _ = InitializeApplicationAsync();
     }
 
     private async Task InitializeApplicationAsync()
     {
         try
         {
-            // 設定読み込み・GPU監視・ETWセッション開始をすべてバックグラウンドスレッドで並列実行
+            // GPU監視は初期化が重いためバックグラウンドで独立起動し、フレーム計測の開始を待たせない
+            _ = Task.Run(() =>
+            {
+                var hw = new HardwareMonitorService();
+                if (_isExiting)
+                {
+                    hw.Dispose();
+                    return;
+                }
+                _hardwareMonitor = hw;
+            });
+
+            // 設定読み込み・ETWフレーム計測セッション開始を最速で完了
             var initResult = await Task.Run(() =>
             {
                 var settingsService = new SettingsService();
                 var settings = settingsService.Load();
-
-                var hwTask = Task.Run(() => new HardwareMonitorService());
-                var frameTask = Task.Run(() => new FrameMetricsService());
-                Task.WaitAll(hwTask, frameTask);
-
-                var frameMetrics = frameTask.Result;
+                var frameMetrics = new FrameMetricsService();
                 var detector = new GameProcessDetector(frameMetrics);
 
-                return (settingsService, settings, hwTask.Result, frameMetrics, detector);
+                return (settingsService, settings, frameMetrics, detector);
             });
 
             if (_isExiting)
             {
-                initResult.Item3.Dispose();
                 initResult.frameMetrics.Dispose();
                 return;
             }
@@ -97,7 +111,6 @@ public partial class App : Application
             _settingsService = initResult.settingsService;
             _settings = initResult.settings;
             _userOverlayVisible = _settings.OverlayVisibleOnStartup;
-            _hardwareMonitor = initResult.Item3;
             _frameMetrics = initResult.frameMetrics;
             _networkMonitor = new NetworkMonitorService();
             _processDetector = initResult.detector;
@@ -130,10 +143,14 @@ public partial class App : Application
             _settingsWindow.ExitAppRequested += ExitApplication;
             _settingsWindow.UpdateOverlayState(_userOverlayVisible);
 
-            // 軽量更新タイマー開始
-            _updateTimer = new DispatcherTimer(DispatcherPriority.Background)
+            // 補助センサー（GPU温度・ネットワーク）はUIスレッドをブロックしないよう別スレッドで1秒ごとに更新
+            _auxSensorTimer = new System.Threading.Timer(_ => UpdateAuxiliarySensors(), null, 0, 1000);
+
+            // 高速フレームレート更新タイマー開始（UIスレッドをブロックせず200ms周期で追従）
+            int intervalMs = Math.Clamp(_settings.UpdateIntervalMs, 100, 250);
+            _updateTimer = new DispatcherTimer(DispatcherPriority.Normal)
             {
-                Interval = TimeSpan.FromMilliseconds(_settings.UpdateIntervalMs)
+                Interval = TimeSpan.FromMilliseconds(intervalMs)
             };
             _updateTimer.Tick += OnUpdateTick;
             _updateTimer.Start();
@@ -236,9 +253,55 @@ public partial class App : Application
         _settingsWindow.Activate();
     }
 
+    /// <summary>GPU温度・通信速度などの重いI/Oをバックグラウンドで非同期更新</summary>
+    private void UpdateAuxiliarySensors()
+    {
+        if (_isExiting) return;
+
+        bool needGpu = _settings.ShowGpuTemp || _isSettingsOpen;
+        bool needNet = _settings.ShowNetworkSpeed || _settings.ShowWifiLinkSpeed;
+
+        float? gpuTemp = null;
+        string gpuName = "検出中...";
+        bool updatedGpu = false;
+
+        if (needGpu && _hardwareMonitor is { } hw)
+        {
+            (gpuTemp, gpuName) = hw.Update();
+            updatedGpu = true;
+        }
+
+        double downBps = 0, upBps = 0;
+        bool hasNet = false;
+        double? wifiMbps = null;
+        bool updatedNet = false;
+
+        if (needNet && _networkMonitor is { } net)
+        {
+            (downBps, upBps, hasNet, wifiMbps, _) = net.Update();
+            updatedNet = true;
+        }
+
+        lock (_auxSync)
+        {
+            if (updatedGpu)
+            {
+                _cachedGpuTemp = gpuTemp;
+                _cachedGpuName = gpuName;
+            }
+            if (updatedNet)
+            {
+                _cachedDownBps = downBps;
+                _cachedUpBps = upBps;
+                _cachedHasNetSpeed = hasNet;
+                _cachedWifiLinkMbps = wifiMbps;
+            }
+        }
+    }
+
     private void OnUpdateTick(object? sender, EventArgs e)
     {
-        if (_isExiting || _overlayWindow is null || _hardwareMonitor is null ||
+        if (_isExiting || _overlayWindow is null ||
             _frameMetrics is null || _processDetector is null)
         {
             return;
@@ -248,12 +311,26 @@ public partial class App : Application
         var target = _processDetector.DetectCurrentTarget(_settings.ManualTargetProcessName);
         int targetPid = target?.ProcessId ?? 0;
 
-        // 2. GPU温度・フレーム計測値・ネットワーク速度を取得
-        var (gpuTemp, gpuName) = _hardwareMonitor.Update();
-        var (fps, latencyMs, hasFrameData) = _frameMetrics.GetMetricsForProcess(targetPid, Environment.ProcessId);
-        var (downBps, upBps, hasNetSpeed, wifiLinkMbps, _) = _networkMonitor is not null
-            ? _networkMonitor.Update()
-            : (0.0, 0.0, false, (double?)null, string.Empty);
+        // 2. FPS・遅延はインメモリから即座に取得し、GPU/ネットワークはバックグラウンドキャッシュを参照
+        var (fps, latencyMs, hasFrameData) = _frameMetrics.GetMetricsForProcess(
+            targetPid,
+            Environment.ProcessId,
+            target?.RelatedProcessIds);
+
+        float? gpuTemp;
+        string gpuName;
+        double downBps, upBps;
+        bool hasNetSpeed;
+        double? wifiLinkMbps;
+        lock (_auxSync)
+        {
+            gpuTemp = _cachedGpuTemp;
+            gpuName = _cachedGpuName;
+            downBps = _cachedDownBps;
+            upBps = _cachedUpBps;
+            hasNetSpeed = _cachedHasNetSpeed;
+            wifiLinkMbps = _cachedWifiLinkMbps;
+        }
 
         var metrics = new OverlayMetrics
         {
@@ -276,6 +353,7 @@ public partial class App : Application
 
         // 3. 表示判定（設定画面表示中やドラッグ配置中はリアルタイムプレビューのため表示を維持）
         bool isSettingsOpen = _settingsWindow is { IsVisible: true };
+        _isSettingsOpen = isSettingsOpen;
         bool shouldShow = _userOverlayVisible &&
                           (!_settings.ShowOnlyWhenGameFocused || target is not null || isSettingsOpen || _isDragMode);
 
@@ -376,6 +454,7 @@ public partial class App : Application
     {
         // 終了時の全リソース自動解放
         _updateTimer?.Stop();
+        _auxSensorTimer?.Dispose();
         _hotkeyService?.Dispose();
         _frameMetrics?.Dispose();
         _hardwareMonitor?.Dispose();

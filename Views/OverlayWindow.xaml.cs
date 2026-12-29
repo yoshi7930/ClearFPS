@@ -127,7 +127,8 @@ public partial class OverlayWindow : Window
         GpuTempRow.Margin = isHorizontal ? new Thickness(0, 0, 14, 0) : new Thickness(0, 1, 0, 1);
         LatencyRow.Margin = isHorizontal ? new Thickness(0, 0, 14, 0) : new Thickness(0, 1, 0, 1);
         NetSpeedRow.Margin = isHorizontal ? new Thickness(0, 0, 14, 0) : new Thickness(0, 1, 0, 1);
-        WifiLinkRow.Margin = isHorizontal ? new Thickness(0, 0, 0, 0) : new Thickness(0, 1, 0, 1);
+        WifiLinkRow.Margin = isHorizontal ? new Thickness(0, 0, 14, 0) : new Thickness(0, 1, 0, 1);
+        TimeRow.Margin = isHorizontal ? new Thickness(0, 0, 0, 0) : new Thickness(0, 1, 0, 1);
         GameNameText.Margin = isHorizontal ? new Thickness(0, 0, 14, 0) : new Thickness(0, 0, 0, 3);
         GameNameText.VerticalAlignment = isHorizontal ? VerticalAlignment.Center : VerticalAlignment.Top;
 
@@ -141,6 +142,8 @@ public partial class OverlayWindow : Window
         ApplyTextStyle(NetSpeedValue, fontFamily, fontSize, textBrush);
         ApplyTextStyle(WifiLinkLabel, fontFamily, fontSize, labelBrush);
         ApplyTextStyle(WifiLinkValue, fontFamily, fontSize, textBrush);
+        ApplyTextStyle(TimeLabel, fontFamily, fontSize, labelBrush);
+        ApplyTextStyle(TimeValue, fontFamily, fontSize, textBrush);
 
         GameNameText.FontFamily = fontFamily;
         GameNameText.FontSize = Math.Max(10, fontSize * 0.75);
@@ -152,12 +155,14 @@ public partial class OverlayWindow : Window
         LatencyLabel.Visibility = labelVisibility;
         NetSpeedLabel.Visibility = labelVisibility;
         WifiLinkLabel.Visibility = labelVisibility;
+        TimeLabel.Visibility = labelVisibility;
 
         FpsRow.Visibility = settings.ShowFps ? Visibility.Visible : Visibility.Collapsed;
         GpuTempRow.Visibility = settings.ShowGpuTemp ? Visibility.Visible : Visibility.Collapsed;
         LatencyRow.Visibility = settings.ShowLatency ? Visibility.Visible : Visibility.Collapsed;
         NetSpeedRow.Visibility = settings.ShowNetworkSpeed ? Visibility.Visible : Visibility.Collapsed;
         WifiLinkRow.Visibility = settings.ShowWifiLinkSpeed ? Visibility.Visible : Visibility.Collapsed;
+        TimeRow.Visibility = settings.ShowCurrentTime ? Visibility.Visible : Visibility.Collapsed;
         GameNameText.Visibility = settings.ShowGameName ? Visibility.Visible : Visibility.Collapsed;
 
         // 録画・スクリーンショット除外設定をリアルタイム適用
@@ -180,6 +185,7 @@ public partial class OverlayWindow : Window
         WifiLinkValue.Text = metrics.WifiLinkSpeedMbps.HasValue
             ? $"{metrics.WifiLinkSpeedMbps.Value:0} Mbps"
             : "未接続";
+        TimeValue.Text = DateTime.Now.ToString("HH:mm");
 
         if (settings.ShowGameName)
         {

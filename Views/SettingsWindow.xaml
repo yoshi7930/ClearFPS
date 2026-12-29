@@ -104,6 +104,7 @@
                             <CheckBox x:Name="ShowLatencyCheck" Content="グラフィック遅延 (ms)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
                             <CheckBox x:Name="ShowNetSpeedCheck" Content="リアルタイム通信速度 (↓/↑)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
                             <CheckBox x:Name="ShowWifiLinkCheck" Content="Wi-Fiリンク速度 (Mbps)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
+                            <CheckBox x:Name="ShowCurrentTimeCheck" Content="現在時刻 (HH:mm)" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
                             <CheckBox x:Name="ShowLabelsCheck" Content="項目名（FPS / GPU 等）を表示" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
                             <CheckBox x:Name="ShowGameNameCheck" Content="ターゲット名を表示" Margin="0,4,18,4" Checked="SettingControl_Changed" Unchecked="SettingControl_Changed"/>
                         </WrapPanel>

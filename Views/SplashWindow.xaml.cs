@@ -62,7 +62,7 @@ public partial class SplashWindow : Window
             {
                 SplashVideo.Source = new Uri(videoPath, UriKind.Absolute);
                 SplashVideo.Play();
-                StatusText.Text = "Starting ClearFPS v1.1...";
+                StatusText.Text = "Starting ClearFPS v1.2...";
                 return;
             }
             catch
